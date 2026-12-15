@@ -1,0 +1,12 @@
+# built by GitHub Actions on every push
+site/
+Spinny_Annotation_Guide_v*.html
+versions/
+
+# Python / system junk
+__pycache__/
+*.pyc
+.venv/
+Thumbs.db
+desktop.ini
+.DS_Store

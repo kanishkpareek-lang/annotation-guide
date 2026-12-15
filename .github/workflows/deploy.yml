@@ -1,0 +1,57 @@
+name: Build and deploy guide
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write     # create the version tag + release
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build guide
+        run: |
+          pip install pillow
+          python build_guide.py
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Release for this version (only when VERSION is new)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="v$(cat VERSION)"
+          if gh release view "$V" >/dev/null 2>&1; then
+            echo "$V already released - re-uploading the latest build"
+            cp site/index.html "Spinny_Annotation_Guide_$V.html"
+            gh release upload "$V" "Spinny_Annotation_Guide_$V.html" --clobber
+          else
+            cp site/index.html "Spinny_Annotation_Guide_$V.html"
+            gh release create "$V" "Spinny_Annotation_Guide_$V.html" --title "$V" --notes "See CHANGELOG.md"
+          fi
