@@ -1,11 +1,17 @@
-"""Build the Spinny Annotation Guide as ONE self-contained page: site/index.html.
+"""Build the Spinny Annotation Guide.
 
 Usage:   python build_guide.py
 Labels:  labels.json (label lists copied from the annotation tool).
-Images:  images/<model>/<label>_1.jpg ... - embedded in the page, shrunk to max 1600 px.
-Version: VERSION file. GitHub Actions runs this on every push and publishes site/.
+Images:  images/<model>/<label>_1.jpg ... - shrunk to max 1600 px, JPEG q85.
+Version: VERSION file.
+
+Two outputs:
+  site/index.html + site/images/...   the website (GitHub Pages): small page, each image is its own file,
+                                       downloaded only when its label is opened.
+  dist/Spinny_Annotation_Guide_v<ver>.html   ONE self-contained file (every image packed inside) for
+                                       sending offline; attached to the GitHub Release.
 """
-import base64, io, json, os, re, sys
+import base64, hashlib, io, json, os, re, shutil, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 jobs = json.load(open(os.path.join(HERE, "labels.json"), encoding="utf-8"))
@@ -40,7 +46,7 @@ def norm(s):
 
 
 def ref_images(key):
-    """images/<model>/*.jpg|png -> {label key: [(file, jpeg data URI), ...]}, shrunk to max 1600 px."""
+    """images/<model>/*.jpg|png -> {label key: [(source file, served name, jpeg bytes), ...]}, shrunk to max 1600 px."""
     folder = os.path.join(HERE, "images", key)
     out = {}
     if not os.path.isdir(folder):
@@ -54,39 +60,61 @@ def ref_images(key):
         im.thumbnail((1600, 1600), Image.LANCZOS)
         buf = io.BytesIO()
         im.save(buf, "JPEG", quality=85, optimize=True)
-        out.setdefault(norm(stem), []).append((f, "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()))
+        served = re.sub(r"[^A-Za-z0-9_-]+", "_", stem).lower() + ".jpg"      # URL-safe file name
+        out.setdefault(norm(stem), []).append((f, served, buf.getvalue()))
     return out
 
 
-data, unused_imgs = [], []
+SITE = os.path.join(HERE, "site")
+shutil.rmtree(os.path.join(SITE, "images"), ignore_errors=True)           # no stale images from older builds
+data_web, data_one, unused_imgs = [], [], []
 for key, title, job, desc in MODELS:
     if job not in jobs:
         sys.exit("STOP: labels.json has no %s list" % job)
     labels = [l for l in jobs[job] if l not in HIDE.get(key, ())]
     refs = ref_images(key)
-    rows = [{"name": l, "file": file_name(l), "imgs": [u for _, u in refs.pop(norm(l), [])]} for l in labels]
-    unused_imgs += ["images/%s/%s" % (key, f) for v in refs.values() for f, _ in v]
-    data.append({"key": key, "title": title, "job": job, "desc": desc, "labels": rows})
+    rows_web, rows_one = [], []
+    for l in labels:
+        web, one = [], []
+        for _, served, raw in refs.pop(norm(l), []):
+            d = os.path.join(SITE, "images", key)
+            os.makedirs(d, exist_ok=True)
+            open(os.path.join(d, served), "wb").write(raw)
+            # ?v=<content hash>: a replaced image gets a new URL, so browsers never show the old cached copy
+            web.append("images/%s/%s?v=%s" % (key, served, hashlib.md5(raw).hexdigest()[:8]))
+            one.append("data:image/jpeg;base64," + base64.b64encode(raw).decode())
+        rows_web.append({"name": l, "file": file_name(l), "imgs": web})
+        rows_one.append({"name": l, "file": file_name(l), "imgs": one})
+    unused_imgs += ["images/%s/%s" % (key, f) for v in refs.values() for f, _, _ in v]
+    data_web.append({"key": key, "title": title, "job": job, "desc": desc, "labels": rows_web})
+    data_one.append({"key": key, "title": title, "job": job, "desc": desc, "labels": rows_one})
+data = data_web
 
 read = lambda n: open(os.path.join(HERE, n), encoding="utf-8").read().strip()
 VERSION = read("VERSION")
-page = (open(os.path.join(HERE, "template.html"), encoding="utf-8").read()
-        .replace("__VERSION__", VERSION)
-        .replace("__DATA__", json.dumps(data, ensure_ascii=False))
-        .replace("__LOGO__", read("spinny_logo_64_base64.txt"))
-        .replace("__CAR__", read("car_base64.txt"))
-        .replace("__EMBED__", "{}")
-        .replace("__STANDALONE__", "true"))
+tpl = (open(os.path.join(HERE, "template.html"), encoding="utf-8").read()
+       .replace("__VERSION__", VERSION)
+       .replace("__LOGO__", read("spinny_logo_64_base64.txt"))
+       .replace("__CAR__", read("car_base64.txt"))
+       .replace("__EMBED__", "{}")
+       .replace("__STANDALONE__", "true"))
+render = lambda d: tpl.replace("__DATA__", json.dumps(d, ensure_ascii=False))
 
-os.makedirs(os.path.join(HERE, "site"), exist_ok=True)
-out = os.path.join(HERE, "site", "index.html")
-open(out, "w", encoding="utf-8", newline="\n").write(page)
-# no Jekyll processing on GitHub Pages: serve index.html exactly as built
-open(os.path.join(HERE, "site", ".nojekyll"), "w").close()
+# 1) website: small page + separate image files
+out = os.path.join(SITE, "index.html")
+open(out, "w", encoding="utf-8", newline="\n").write(render(data_web))
+open(os.path.join(SITE, ".nojekyll"), "w").close()     # serve files exactly as built
 
+# 2) single self-contained file for offline sharing (GitHub Release)
+os.makedirs(os.path.join(HERE, "dist"), exist_ok=True)
+one = os.path.join(HERE, "dist", "Spinny_Annotation_Guide_v%s.html" % VERSION)
+open(one, "w", encoding="utf-8", newline="\n").write(render(data_one))
+
+img_bytes = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(os.path.join(SITE, "images")) for f in fs)
 print("version:", VERSION)
 print("labels:", ", ".join("%s %d" % (d["title"], len(d["labels"])) for d in data))
-print("file size %.1f MB -> %s" % (os.path.getsize(out) / 1e6, out))
+print("website page %.2f MB + images %.1f MB (loaded one label at a time) -> %s" % (os.path.getsize(out) / 1e6, img_bytes / 1e6, out))
+print("single file  %.1f MB -> %s" % (os.path.getsize(one) / 1e6, one))
 for u in unused_imgs:
     print("  WARNING: not used, name matches no label:", u)
 for d in data:

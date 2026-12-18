@@ -1,5 +1,6 @@
 # built by GitHub Actions on every push
 site/
+dist/
 Spinny_Annotation_Guide_v*.html
 versions/
 
