@@ -18,3 +18,5 @@ Version rule (set by the user 2026-12-12):
 | v1.5 | 2026-12-12 | fix | No white strip above the purple header when scrolling/bouncing past the top of the page. |
 | v1.5 | 2026-12-12 | images | Dickey Mounted Tail Light: 3 reference images added (label tag removed). |
 | v1.5 | 2026-12-12 | fix | Label list: long names with "/" (e.g. Sealant Missing/Crack/Repaired) wrap inside the card; "No image yet" no longer overflows. |
+| v1.5 | 2026-12-18 | fix | Phones: pinch to zoom, one-finger drag when zoomed, double-tap to reset; at 1x a finger on the image still scrolls the page. No visual change; mouse and keyboard work as before. |
+| v1.5 | 2026-12-18 | fix | First-load screen: Spinny logo, "Annotation Guide", version and a slim progress line on the header purple; appears only if loading takes over ~0.3 s and fades out when the guide is ready. |
